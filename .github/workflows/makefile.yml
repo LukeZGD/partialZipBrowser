@@ -5,14 +5,18 @@ on: [push]
 jobs:
   build-linux:
     strategy:
+      fail-fast: false
       matrix:
         arch:
           - runner: ubuntu-22.04
             name: x86_64
           - runner: ubuntu-22.04-arm
             name: aarch64
+        tls:
+          - aws-lc
+#           - openssl
 
-    name: build-linux-${{ matrix.arch.name }}
+    name: build-linux-${{ matrix.arch.name }}-${{ matrix.tls }}
     runs-on: ${{ matrix.arch.runner }}
 
     steps:
@@ -20,23 +24,37 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Install dependencies
+      - name: Install dependencies and compile libraries
+        env:
+          TLS_BACKEND: ${{ matrix.tls }}
         run: ./compile.sh
 
       - name: Run make
         run: |
+          export PKG_CONFIG_PATH="/usr/local/lib/pkgconfig:/usr/local/lib64/pkgconfig:$PKG_CONFIG_PATH"
           ./autogen.sh --disable-shared LIBS="-lbrotlidec -lbrotlicommon -lssl -lcrypto"
-          make
+          make -j"$(nproc)"
 
-      - name: Zip partialZipBrowser
-        run: zip -r pzb_linux-${{ matrix.arch.name }}.zip pzb/pzb
+      - name: Strip binary
+        run: strip pzb/pzb
+
+#       - name: Upload artifact
+#         uses: actions/upload-artifact@v4
+#         with:
+#           name: pzb_linux-${{ matrix.arch.name }}-${{ matrix.tls }}
+#           path: pzb/pzb
+#           if-no-files-found: error
+
+      - name: Package partialZipBrowser
+        run: |
+          zip -r "pzb_linux-${{ matrix.arch.name }}-${{ matrix.tls }}.zip" pzb/pzb
 
       - name: Update latest release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh release upload latest \
-            pzb_linux-${{ matrix.arch.name }}.zip \
+            pzb_linux-${{ matrix.arch.name }}-${{ matrix.tls }}.zip \
             --clobber -R ${{ github.repository }}
 
           gh release edit latest \

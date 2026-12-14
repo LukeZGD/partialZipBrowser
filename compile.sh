@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
-set -x
+set -ex
+
 PREFIX="/usr/local"
+TLS_BACKEND="${TLS_BACKEND:-openssl}"
+JOBS=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)
 
 if [[ $(uname) == "Darwin" ]]; then
+    # macOS dependencies / setup
     export MACOSX_DEPLOYMENT_TARGET=10.11
     mkdir -p tmp
     cd tmp
@@ -29,51 +33,94 @@ if [[ $(uname) == "Darwin" ]]; then
     make LIBS="-lcurl -lz"
 
     exit
+else
+    sudo apt update
+    sudo apt install -y build-essential autoconf automake libtool pkg-config \
+        git cmake perl libxml2-dev
 fi
 
-sudo apt update
-sudo apt install -y build-essential autoconf automake libtool pkg-config
-sudo apt remove -y libssl-dev
+# Build TLS backend
+if [[ $TLS_BACKEND == "openssl" ]]; then
+    git clone --depth 1 https://github.com/openssl/openssl
+    cd openssl
 
-git clone --filter=blob:none https://github.com/libimobiledevice/libplist
-git clone --filter=blob:none https://github.com/tihmstar/libgeneral
-git clone --filter=blob:none https://github.com/tihmstar/libfragmentzip
-# 7_65_3 for old ssl, 8_17_0 for pre-3.0 ssl, 8_21_0 for latest
-git clone --filter=blob:none https://github.com/curl/curl -b curl-7_65_3
+    ./Configure no-shared --prefix="$PREFIX" --libdir=lib
+    make -j"$JOBS"
+    sudo make install_sw
 
-sslver="2.2.9"
-aria2c https://ftp.openbsd.org/pub/OpenBSD/LibreSSL/libressl-$sslver.tar.gz
-echo "Building libressl..."
-tar -zxvf libressl-$sslver.tar.gz
-cd libressl-$sslver
-./configure
-make
-sudo make install
-cd ..
+    cd ..
+    rm -rf openssl
 
+elif [[ $TLS_BACKEND == "aws-lc" ]]; then
+    git clone --depth 1 https://github.com/aws/aws-lc
+    cd aws-lc
+
+    cmake -S . -B build \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_INSTALL_PREFIX="$PREFIX" \
+        -DBUILD_SHARED_LIBS=OFF
+
+    cmake --build build --parallel "$JOBS"
+    sudo cmake --install build
+
+    cd ..
+    rm -rf aws-lc
+
+else
+    echo "Unsupported TLS backend: $TLS_BACKEND"
+    exit 1
+fi
+
+export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig:$PREFIX/lib64/pkgconfig"
+export CPPFLAGS="-I$PREFIX/include"
+export LDFLAGS="-L$PREFIX/lib -L$PREFIX/lib64"
+
+# Build curl
+git clone --filter=blob:none https://github.com/curl/curl -b curl-8_24_0
 cd curl
+
 autoreconf -fi
-./configure --disable-werror --disable-shared --with-openssl --without-libpsl
-make
+./configure \
+    --prefix="$PREFIX" \
+    --disable-shared \
+    --enable-static \
+    --disable-werror \
+    --with-openssl="$PREFIX" \
+    --without-libpsl
+
+make -j"$JOBS"
 sudo make install
+
 cd ..
 
+# Build libplist
+git clone --filter=blob:none https://github.com/libimobiledevice/libplist
 cd libplist
+
 ./autogen.sh --disable-shared
-make
+make -j"$JOBS"
 sudo make install
+
 cd ..
 
+# Build libgeneral
+git clone --filter=blob:none https://github.com/tihmstar/libgeneral
 cd libgeneral
+
 ./autogen.sh --disable-shared
-make
+make -j"$JOBS"
 sudo make install
+
 cd ..
 
+# Build libfragmentzip
+git clone --filter=blob:none https://github.com/tihmstar/libfragmentzip
 cd libfragmentzip
+
 ./autogen.sh --disable-shared
-make
+make -j"$JOBS"
 sudo make install
+
 cd ..
 
-rm -rf curl libressl* libplist libgeneral libfragmentzip
+rm -rf curl libplist libgeneral libfragmentzip
