@@ -52,7 +52,7 @@ if [[ $TLS_BACKEND == "openssl" ]]; then
     rm -rf openssl
 
 elif [[ $TLS_BACKEND == "aws-lc" ]]; then
-    git clone --depth 1 https://github.com/aws/aws-lc
+    git clone --depth 1 https://github.com/aws/aws-lc -b v5.17.0
     cd aws-lc
 
     cmake -S . -B build \
